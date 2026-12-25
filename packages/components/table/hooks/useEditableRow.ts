@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { get, isFunction } from 'lodash-es';
+import { useEffect, useMemo, useState } from 'react';
+import { get, isFunction, pickBy } from 'lodash-es';
 import { getEditableKeysMap } from '@tdesign/common-js/table/utils';
 
 import { validate } from '../../form/formModel';
@@ -8,7 +8,9 @@ import type { AllValidateResult } from '../../form';
 import type { PrimaryTableProps } from '../interface';
 import type { PrimaryTableRowEditContext, TableErrorListMap, TableRowData } from '../type';
 
-export type ErrorListObjectType = PrimaryTableRowEditContext<TableRowData> & { errorList: AllValidateResult[] };
+export type ErrorListObjectType = PrimaryTableRowEditContext<TableRowData> & {
+  errorList: AllValidateResult[];
+};
 
 export interface TablePromiseErrorData {
   errors: ErrorListObjectType[];
@@ -25,11 +27,27 @@ export function useEditableRow(props: PrimaryTableProps) {
     [editableRowKeys, props.data, props.rowKey],
   );
 
+  const getErrorKey = (rowValue: any, colKey: string) => [rowValue, colKey].join('__');
+
+  // 一行中参与过编辑的单元格，对应的错误信息 key
+  const getRowErrorKeys = (rowValue: any) =>
+    (cellRuleMap.get(rowValue) || []).map(({ col }) => getErrorKey(rowValue, col.colKey));
+
+  // 行退出编辑态后，清除该行的错误信息，避免再次编辑时仍然显示
+  useEffect(() => {
+    if (!editableRowKeys) return;
+    const editingKeys = new Set(editableRowKeys.map(getRowErrorKeys).flat());
+    setErrorListMap((prev) =>
+      Object.keys(prev).every((key) => editingKeys.has(key)) ? prev : pickBy(prev, (_, key) => editingKeys.has(key)),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editableRowKeys]);
+
   const getErrorListMapByErrors = (errors: ErrorListObjectType[]): TableErrorListMap => {
     const errorMap: TableErrorListMap = {};
     errors.forEach(({ row, col, errorList }) => {
       const rowValue = get(row, props.rowKey || 'id');
-      const key = [rowValue, col.colKey].join('__');
+      const key = getErrorKey(rowValue, col.colKey);
       if (errorList?.length) {
         errorMap[key] = errorList;
       } else {
@@ -41,8 +59,19 @@ export function useEditableRow(props: PrimaryTableProps) {
 
   // 校验一行的数据
   const validateOneRowData = (rowValue: any) => {
-    const rowRules = cellRuleMap.get(rowValue);
-    if (!rowRules) return;
+    let rowRules = cellRuleMap.get(rowValue) || [];
+    if (rowRules.length && !editableKeysMap?.[rowValue]) {
+      // 行已退出编辑态，未保存的输入不再有效，校验表格当前的数据
+      const row = props.data?.find((item) => get(item, props.rowKey || 'id') === rowValue);
+      if (row) {
+        rowRules = rowRules.map((item) => ({
+          ...item,
+          row,
+          editedRow: row,
+          value: get(row, item.col.colKey),
+        }));
+      }
+    }
     const list = rowRules.map(
       (item) =>
         new Promise<ErrorListObjectType>((resolve) => {
@@ -74,7 +103,12 @@ export function useEditableRow(props: PrimaryTableProps) {
   const validateRowData = (rowValue: any) =>
     new Promise((resolve, reject) => {
       validateOneRowData(rowValue).then(({ errors, errorMap }) => {
-        setErrorListMap(errorMap);
+        // 只更新当前行的错误信息，保留其他行的
+        const rowErrorKeys = getRowErrorKeys(rowValue);
+        setErrorListMap((prev) => ({
+          ...pickBy(prev, (_, key) => !rowErrorKeys.includes(key)),
+          ...errorMap,
+        }));
         // 缺少校验文本显示
         const tTrigger = 'parent';
         props.onRowValidate?.({ trigger: tTrigger, result: errors });
