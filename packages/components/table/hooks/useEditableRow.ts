@@ -1,14 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { get, isFunction } from 'lodash-es';
 import { getEditableKeysMap } from '@tdesign/common-js/table/utils';
 
 import { validate } from '../../form/formModel';
 
 import type { AllValidateResult } from '../../form';
+import type { EditableCellDraft } from '../EditableCell';
 import type { PrimaryTableProps } from '../interface';
 import type { PrimaryTableRowEditContext, TableErrorListMap, TableRowData } from '../type';
 
-export type ErrorListObjectType = PrimaryTableRowEditContext<TableRowData> & { errorList: AllValidateResult[] };
+export type ErrorListObjectType = PrimaryTableRowEditContext<TableRowData> & {
+  errorList: AllValidateResult[];
+};
 
 export interface TablePromiseErrorData {
   errors: ErrorListObjectType[];
@@ -17,6 +20,8 @@ export interface TablePromiseErrorData {
 
 export function useEditableRow(props: PrimaryTableProps) {
   const cellRuleMap = useMemo(() => new Map<any, PrimaryTableRowEditContext<TableRowData>[]>(), []);
+  // 编辑行中未保存的输入，按行唯一标识和 colKey 存储
+  const draftMap = useMemo(() => new Map<any, Record<string, EditableCellDraft>>(), []);
   const { editableRowKeys } = props;
   // 校验不通过的错误信息，其中 key 值为 [rowValue, col.colKey].join('__')
   const [errorListMap, setErrorListMap] = useState<TableErrorListMap>({});
@@ -124,6 +129,30 @@ export function useEditableRow(props: PrimaryTableProps) {
     }
   };
 
+  // 行退出编辑态后，丢弃该行未保存的输入
+  useEffect(() => {
+    if (!editableRowKeys) return;
+    draftMap.forEach((_, rowValue) => {
+      if (!editableRowKeys.includes(rowValue)) draftMap.delete(rowValue);
+    });
+  }, [draftMap, editableRowKeys]);
+
+  const onRowEdit = (context: PrimaryTableRowEditContext<TableRowData>) => {
+    if (props.editableRowKeys) {
+      const { row, col, value } = context;
+      const rowValue = get(row, props.rowKey || 'id');
+      const draft: EditableCellDraft = {
+        value,
+        originalValue: get(row, col.colKey),
+      };
+      draftMap.set(rowValue, {
+        ...draftMap.get(rowValue),
+        [col.colKey]: draft,
+      });
+    }
+    props.onRowEdit?.(context);
+  };
+
   const clearValidateData = () => {
     setErrorListMap({});
   };
@@ -135,5 +164,7 @@ export function useEditableRow(props: PrimaryTableProps) {
     validateTableData,
     clearValidateData,
     onRuleChange,
+    onRowEdit,
+    draftMap,
   };
 }

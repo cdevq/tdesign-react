@@ -91,8 +91,16 @@ const PrimaryTable = forwardRef<PrimaryTableRef, InternalPrimaryTableProps>((ori
     [tableBaseClass.tableRowEdit]: editableRowKeys,
   };
 
-  const { errorListMap, editableKeysMap, validateRowData, validateTableData, onRuleChange, clearValidateData } =
-    useEditableRow(props);
+  const {
+    errorListMap,
+    editableKeysMap,
+    draftMap,
+    validateRowData,
+    validateTableData,
+    onRuleChange,
+    onRowEdit,
+    clearValidateData,
+  } = useEditableRow(props);
 
   // 如果想给 TR 添加类名，请在这里补充，不要透传更多额外 Props 到 BaseTable
   const tRowClassNames = (() => {
@@ -168,13 +176,14 @@ const PrimaryTable = forwardRef<PrimaryTableRef, InternalPrimaryTableProps>((ori
             oldCell,
             tableBaseClass,
             cellEmptyContent: props.cellEmptyContent,
-            onChange: props.onRowEdit,
+            onChange: onRowEdit,
             onValidate: props.onRowValidate,
             onRuleChange,
           };
           if (props.editableRowKeys) {
             const rowValue = get(p.row, props.rowKey || 'id');
             cellProps.editable = editableKeysMap[rowValue] || false;
+            cellProps.draft = draftMap.get(rowValue)?.[p.col.colKey];
             const key = [rowValue, p.col.colKey].join('__');
             const errorList = errorListMap[key];
             errorList && (cellProps.errors = errorList);

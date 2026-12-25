@@ -35,15 +35,35 @@ export interface EditableCellProps {
   onChange?: (context: PrimaryTableRowEditContext<TableRowData>) => void;
   onValidate?: (context: PrimaryTableRowValidateContext<TableRowData>) => void;
   onRuleChange?: (context: PrimaryTableRowEditContext<TableRowData>) => void;
+  /** 行编辑时未保存的输入。单元格因虚拟滚动、翻页等被卸载，再次渲染时用于恢复 */
+  draft?: EditableCellDraft;
 }
 
+export interface EditableCellDraft {
+  value: any;
+  /** 输入时的原始值，与当前数据不一致说明数据已更新，不再恢复 */
+  originalValue: any;
+}
+
+const isSame = (a: any, b: any) => {
+  if (typeof a === 'object' && typeof b === 'object') {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+  return a === b;
+};
+
 const EditableCell = (props: EditableCellProps) => {
-  const { row, col, colIndex, rowIndex, errors, editable, tableBaseClass } = props;
+  const { row, col, colIndex, rowIndex, errors, editable, tableBaseClass, draft } = props;
   const { Edit1Icon } = useGlobalIcon({ Edit1Icon: TdEdit1Icon });
   const tableEditableCellRef = useRef(null);
   const isKeepEditMode = Boolean(col.edit?.keepEditMode);
   const [isEdit, setIsEdit] = useState(() => isKeepEditMode || props.col.edit?.defaultEditable || false);
-  const [editValue, setEditValue] = useState();
+  const cellValue = get(row, col.colKey);
+  const lastCellValue = useRef(cellValue);
+  const [editValue, setInnerEditValue] = useState(() =>
+    draft && isSame(draft.originalValue, cellValue) ? draft.value : cellValue,
+  );
+  const latestEditValue = useRef(editValue);
   const [errorList, setErrorList] = useState<AllValidateResult[]>([]);
   const { classPrefix } = useConfig();
 
@@ -52,6 +72,11 @@ const EditableCell = (props: EditableCellProps) => {
       setIsEdit(true);
     }
   }, [isKeepEditMode]);
+
+  const setEditValue = (val: any) => {
+    latestEditValue.current = val;
+    setInnerEditValue(val);
+  };
 
   const getCurrentRow = (row: TableRowData, colKey: string, value: any) => {
     if (!colKey) return row;
@@ -77,37 +102,51 @@ const EditableCell = (props: EditableCellProps) => {
     [col, row, colIndex, rowIndex],
   );
 
-  const cellValue = get(row, col.colKey);
   const currentRow = getCurrentRow(row, col.colKey, editValue);
 
+  const triggerRowEdit = (val: any) => {
+    const params = {
+      ...cellParams,
+      value: val,
+      editedRow: getCurrentRow(row, col.colKey, val),
+    };
+    props.onChange?.(params);
+    props.onRuleChange?.(params);
+    return params;
+  };
+
   const updateEditedCellValue = (val: any) => {
+    if (isSame(val, latestEditValue.current)) return;
     setEditValue(val);
+    triggerRowEdit(val);
   };
 
   const editOnListeners = useMemo(
-    () => col.edit?.on?.({ ...cellParams, editedRow: currentRow, updateEditedCellValue }) || {},
+    () =>
+      col.edit?.on?.({
+        ...cellParams,
+        editedRow: currentRow,
+        updateEditedCellValue,
+      }) || {},
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [cellParams, currentRow],
   );
 
-  const cellNode = useMemo(() => {
-    const node = renderCell(
-      {
-        row: currentRow,
-        col: { ...col, cell: props.oldCell },
-        rowIndex: props.rowIndex,
-        colIndex: props.colIndex,
-      },
+  const renderCellNode = () =>
+    renderCell(
+      { row, col: { ...col, cell: props.oldCell }, rowIndex, colIndex },
       { cellEmptyContent: props.cellEmptyContent },
     );
-    return node;
-  }, [col, currentRow, props.cellEmptyContent, props.colIndex, props.oldCell, props.rowIndex]);
 
   const componentProps = useMemo(() => {
     const { edit } = col;
     if (!edit) return {};
     const editProps = isFunction(edit.props)
-      ? edit.props({ ...cellParams, editedRow: currentRow, updateEditedCellValue })
+      ? edit.props({
+          ...cellParams,
+          editedRow: currentRow,
+          updateEditedCellValue,
+        })
       : { ...edit.props };
     // to remove warn: runtime-core.esm-bundler.js:38 [Vue warn]: Invalid prop: type check failed for prop "onChange". Expected Function, got Array
     delete editProps.onChange;
@@ -116,6 +155,7 @@ const EditableCell = (props: EditableCellProps) => {
       delete editProps[item];
     });
     return editProps;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentRow, cellParams, col]);
 
   const isAbortEditOnChange = useMemo(() => {
@@ -155,13 +195,6 @@ const EditableCell = (props: EditableCellProps) => {
         }
       });
     });
-
-  const isSame = (a: any, b: any) => {
-    if (typeof a === 'object' && typeof b === 'object') {
-      return JSON.stringify(a) === JSON.stringify(b);
-    }
-    return a === b;
-  };
 
   const updateAndSaveAbort = (outsideAbortEvent: Function, eventName: string, ...args: any) => {
     validateEdit('self', args[0].value).then((result) => {
@@ -215,14 +248,7 @@ const EditableCell = (props: EditableCellProps) => {
 
   const onEditChange = (val: any, ...args: any) => {
     setEditValue(val);
-    const editedRow = getCurrentRow(props.row, props.col.colKey, val);
-    const params = {
-      ...cellParams,
-      value: val,
-      editedRow,
-    };
-    props.onChange?.(params);
-    props.onRuleChange?.(params);
+    const params = triggerRowEdit(val);
     editOnListeners.onChange?.(params);
     const isCellEditable = props.editable === undefined;
     if (isCellEditable && isAbortEditOnChange) {
@@ -234,7 +260,7 @@ const EditableCell = (props: EditableCellProps) => {
         {
           value: val,
           trigger: 'onChange',
-          newRowData: editedRow,
+          newRowData: params.editedRow,
           rowIndex: props.rowIndex,
         },
         ...args,
@@ -263,6 +289,9 @@ const EditableCell = (props: EditableCellProps) => {
   };
 
   useEffect(() => {
+    // 首次渲染时 editValue 已初始化，此处仅处理数据更新
+    if (lastCellValue.current === cellValue) return;
+    lastCellValue.current = cellValue;
     setEditValue(cellValue);
   }, [cellValue]);
 
@@ -305,7 +334,7 @@ const EditableCell = (props: EditableCellProps) => {
   }, [errors]);
 
   if (props.readonly) {
-    return cellNode || null;
+    return renderCellNode() || null;
   }
 
   // 这是非编辑态
@@ -319,7 +348,7 @@ const EditableCell = (props: EditableCellProps) => {
           e.nativeEvent.stopImmediatePropagation();
         }}
       >
-        {cellNode}
+        {renderCellNode()}
         {col.edit?.showEditIcon !== false && <Edit1Icon />}
       </div>
     );
