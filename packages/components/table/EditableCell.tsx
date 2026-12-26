@@ -7,6 +7,7 @@ import log from '@tdesign/common-js/log/index';
 import { validate } from '../form/formModel';
 import useConfig from '../hooks/useConfig';
 import useGlobalIcon from '../hooks/useGlobalIcon';
+import { usePersistFn } from '../hooks/usePersistFn';
 import { renderCell } from './Cell';
 
 import type { AllValidateResult } from '../form/type';
@@ -61,9 +62,15 @@ const EditableCell = (props: EditableCellProps) => {
   const cellValue = get(row, col.colKey);
   const lastCellValue = useRef(cellValue);
   const [editValue, setInnerEditValue] = useState(() =>
-    draft && isSame(draft.originalValue, cellValue) ? draft.value : cellValue,
+    draft && Object.is(draft.originalValue, cellValue) ? draft.value : cellValue,
   );
   const latestEditValue = useRef(editValue);
+  const isEditing = useRef(false);
+  // 子组件挂载时就可能修改值（如自动聚焦触发 onFocus），早于 useEffect，因此进入编辑态在渲染期间标记
+  if (editable ?? isEdit) isEditing.current = true;
+  const isCallingInRender = useRef(false);
+  // 渲染期间通过 updateEditedCellValue 修改、尚未触发 onRowEdit 的值
+  const pendingRowEdit = useRef<{ value: any }>(null);
   const [errorList, setErrorList] = useState<AllValidateResult[]>([]);
   const { classPrefix } = useConfig();
 
@@ -74,6 +81,7 @@ const EditableCell = (props: EditableCellProps) => {
   }, [isKeepEditMode]);
 
   const setEditValue = (val: any) => {
+    pendingRowEdit.current = null;
     latestEditValue.current = val;
     setInnerEditValue(val);
   };
@@ -104,7 +112,9 @@ const EditableCell = (props: EditableCellProps) => {
 
   const currentRow = getCurrentRow(row, col.colKey, editValue);
 
-  const triggerRowEdit = (val: any) => {
+  // updateEditedCellValue 可能被异步调用，需使用最新的行数据，避免覆盖同一行其他单元格的修改
+  // 不能用 useEventCallback：React 16/17 中，子组件挂载时自动聚焦早于它的更新
+  const triggerRowEdit = usePersistFn((val: any) => {
     const params = {
       ...cellParams,
       value: val,
@@ -113,21 +123,43 @@ const EditableCell = (props: EditableCellProps) => {
     props.onChange?.(params);
     props.onRuleChange?.(params);
     return params;
-  };
+  });
 
+  // 判断值是否变化不能用 isSame：File、Map 等序列化后相同，就地修改后再展开的数组也会被误判为没有变化
   const updateEditedCellValue = (val: any) => {
-    if (isSame(val, latestEditValue.current)) return;
+    if (isCallingInRender.current) {
+      // 渲染可能被 React 丢弃后重新执行，只能与本次渲染的 state 比较，不能更新 latestEditValue
+      if (Object.is(val, editValue)) return;
+      setInnerEditValue(val);
+      pendingRowEdit.current = { value: val };
+      return;
+    }
+    // 已退出编辑态或单元格已卸载，忽略之后的异步修改
+    if (!isEditing.current) return;
+    if (Object.is(val, latestEditValue.current)) return;
     setEditValue(val);
     triggerRowEdit(val);
   };
 
+  // edit.on 和 edit.props 在渲染期间执行，其中直接调用 updateEditedCellValue 时，渲染完成后再触发 onRowEdit
+  const callInRender = <T,>(callback: () => T): T => {
+    isCallingInRender.current = true;
+    try {
+      return callback();
+    } finally {
+      isCallingInRender.current = false;
+    }
+  };
+
   const editOnListeners = useMemo(
     () =>
-      col.edit?.on?.({
-        ...cellParams,
-        editedRow: currentRow,
-        updateEditedCellValue,
-      }) || {},
+      callInRender(() =>
+        col.edit?.on?.({
+          ...cellParams,
+          editedRow: currentRow,
+          updateEditedCellValue,
+        }),
+      ) || {},
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [cellParams, currentRow],
   );
@@ -142,11 +174,13 @@ const EditableCell = (props: EditableCellProps) => {
     const { edit } = col;
     if (!edit) return {};
     const editProps = isFunction(edit.props)
-      ? edit.props({
-          ...cellParams,
-          editedRow: currentRow,
-          updateEditedCellValue,
-        })
+      ? callInRender(() =>
+          (edit.props as Function)({
+            ...cellParams,
+            editedRow: currentRow,
+            updateEditedCellValue,
+          }),
+        )
       : { ...edit.props };
     // to remove warn: runtime-core.esm-bundler.js:38 [Vue warn]: Invalid prop: type check failed for prop "onChange". Expected Function, got Array
     delete editProps.onChange;
@@ -311,12 +345,24 @@ const EditableCell = (props: EditableCellProps) => {
   }, [col.edit, isEdit, editValue]);
 
   useEffect(() => {
+    isEditing.current = editable ?? isEdit;
     // 退出编辑态时，恢复原始值，等待父组件传入新的 data 值
-    if (props.editable === false) {
-      setEditValue(cellValue);
-    }
+    if (!isEditing.current) setEditValue(cellValue);
+    return () => {
+      isEditing.current = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cellValue, editable]);
+  }, [editable, isEdit]);
+
+  useEffect(() => {
+    if (!isEditing.current || !pendingRowEdit.current) return;
+    const { value } = pendingRowEdit.current;
+    pendingRowEdit.current = null;
+    // 修改该值的渲染已被丢弃
+    if (!Object.is(value, editValue)) return;
+    latestEditValue.current = value;
+    triggerRowEdit(value);
+  });
 
   useEffect(() => {
     if (props.editable === true) {

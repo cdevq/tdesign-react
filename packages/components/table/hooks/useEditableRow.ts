@@ -3,6 +3,7 @@ import { get, isFunction } from 'lodash-es';
 import { getEditableKeysMap } from '@tdesign/common-js/table/utils';
 
 import { validate } from '../../form/formModel';
+import { usePersistFn } from '../../hooks/usePersistFn';
 
 import type { AllValidateResult } from '../../form';
 import type { EditableCellDraft } from '../EditableCell';
@@ -131,16 +132,29 @@ export function useEditableRow(props: PrimaryTableProps) {
 
   // 行退出编辑态后，丢弃该行未保存的输入
   useEffect(() => {
-    if (!editableRowKeys) return;
     draftMap.forEach((_, rowValue) => {
-      if (!editableRowKeys.includes(rowValue)) draftMap.delete(rowValue);
+      if (!editableRowKeys?.includes(rowValue)) draftMap.delete(rowValue);
     });
   }, [draftMap, editableRowKeys]);
 
-  const onRowEdit = (context: PrimaryTableRowEditContext<TableRowData>) => {
+  // 数据更新后，丢弃对应单元格未保存的输入，避免数据改回原值时又恢复。不在 data 中的行（如远程分页）保留
+  useEffect(() => {
+    if (!draftMap.size) return;
+    props.data?.forEach((row) => {
+      const drafts = draftMap.get(get(row, props.rowKey || 'id'));
+      if (!drafts) return;
+      Object.keys(drafts).forEach((colKey) => {
+        if (!Object.is(drafts[colKey].originalValue, get(row, colKey))) delete drafts[colKey];
+      });
+    });
+  }, [draftMap, props.data, props.rowKey]);
+
+  const onRowEdit = usePersistFn((context: PrimaryTableRowEditContext<TableRowData>) => {
     if (props.editableRowKeys) {
       const { row, col, value } = context;
       const rowValue = get(row, props.rowKey || 'id');
+      // 行已退出编辑态，忽略组件延迟触发的修改，避免留下无效的 draft
+      if (!props.editableRowKeys.includes(rowValue)) return;
       const draft: EditableCellDraft = {
         value,
         originalValue: get(row, col.colKey),
@@ -151,7 +165,7 @@ export function useEditableRow(props: PrimaryTableProps) {
       });
     }
     props.onRowEdit?.(context);
-  };
+  });
 
   const clearValidateData = () => {
     setErrorListMap({});
