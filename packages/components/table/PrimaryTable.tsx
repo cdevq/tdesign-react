@@ -92,7 +92,7 @@ const PrimaryTable = forwardRef<PrimaryTableRef, InternalPrimaryTableProps>((ori
   };
 
   const { errorListMap, editableKeysMap, validateRowData, validateTableData, onRuleChange, clearValidateData } =
-    useEditableRow(props);
+    useEditableRow(props, props.columnController ? tDisplayColumns : undefined);
 
   // 如果想给 TR 添加类名，请在这里补充，不要透传更多额外 Props 到 BaseTable
   const tRowClassNames = (() => {

@@ -45,6 +45,7 @@ const EditableCell = (props: EditableCellProps) => {
   const [isEdit, setIsEdit] = useState(() => isKeepEditMode || props.col.edit?.defaultEditable || false);
   const [editValue, setEditValue] = useState();
   const [errorList, setErrorList] = useState<AllValidateResult[]>([]);
+  const latestEditable = useRef(editable);
   const { classPrefix } = useConfig();
 
   useEffect(() => {
@@ -85,7 +86,12 @@ const EditableCell = (props: EditableCellProps) => {
   };
 
   const editOnListeners = useMemo(
-    () => col.edit?.on?.({ ...cellParams, editedRow: currentRow, updateEditedCellValue }) || {},
+    () =>
+      col.edit?.on?.({
+        ...cellParams,
+        editedRow: currentRow,
+        updateEditedCellValue,
+      }) || {},
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [cellParams, currentRow],
   );
@@ -107,7 +113,11 @@ const EditableCell = (props: EditableCellProps) => {
     const { edit } = col;
     if (!edit) return {};
     const editProps = isFunction(edit.props)
-      ? edit.props({ ...cellParams, editedRow: currentRow, updateEditedCellValue })
+      ? edit.props({
+          ...cellParams,
+          editedRow: currentRow,
+          updateEditedCellValue,
+        })
       : { ...edit.props };
     // to remove warn: runtime-core.esm-bundler.js:38 [Vue warn]: Invalid prop: type check failed for prop "onChange". Expected Function, got Array
     delete editProps.onChange;
@@ -150,7 +160,8 @@ const EditableCell = (props: EditableCellProps) => {
           setErrorList([]);
           resolve(true);
         } else {
-          setErrorList(list);
+          // 校验期间行已退出编辑态，不再显示错误
+          if (!editable || latestEditable.current) setErrorList(list);
           resolve(list);
         }
       });
@@ -299,6 +310,12 @@ const EditableCell = (props: EditableCellProps) => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.editable, cellValue, row, col, cellParams, currentRow]);
+
+  useEffect(() => {
+    latestEditable.current = editable;
+    // 行退出编辑态后，清除单元格自身的校验错误
+    if (!editable) setErrorList([]);
+  }, [editable]);
 
   useEffect(() => {
     setErrorList(errors);
