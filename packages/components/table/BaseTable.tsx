@@ -8,6 +8,7 @@ import Affix from '../affix';
 import useDefaultProps from '../hooks/useDefaultProps';
 import useDomRefMount from '../hooks/useDomRefMount';
 import useElementLazyRender from '../hooks/useElementLazyRender';
+import useIsomorphicLayoutEffect from '../hooks/useLayoutEffect';
 import useVirtualScroll from '../hooks/useVirtualScroll';
 import Loading from '../loading';
 import { baseTableDefaultProps } from './defaultProps';
@@ -62,6 +63,7 @@ const BaseTable = forwardRef<BaseTableRef, BaseTableProps>((originalProps, ref) 
   const tableElmRef = useRef<HTMLTableElement>(null);
   const bottomContentRef = useRef<HTMLDivElement>(null);
   const [tableFootHeight, setTableFootHeight] = useState(0);
+  const [affixHeaderElmHeight, setAffixHeaderElmHeight] = useState(0);
 
   const allTableClasses = useClassName();
   const { classPrefix, virtualScrollClasses, tableLayoutClasses, tableBaseClass, tableColFixedClasses } =
@@ -127,6 +129,13 @@ const BaseTable = forwardRef<BaseTableRef, BaseTableProps>((originalProps, ref) 
   });
 
   const { onMount: onAffixHeaderMount } = useDomRefMount(affixHeaderRef);
+
+  // 表格隐藏时会卸载表头，重新显示的那次渲染读不到高度，因此在提交后读取；隐藏期间保留上一次的高度
+  useIsomorphicLayoutEffect(() => {
+    if (!tableContentRef.current?.clientWidth) return;
+    const height = affixHeaderRef.current?.getBoundingClientRect().height || 0;
+    if (height !== affixHeaderElmHeight) setAffixHeaderElmHeight(height);
+  });
 
   const { dataSource, innerPagination, isPaginateData, renderPagination } = usePagination(props, tableContentRef);
 
@@ -304,13 +313,15 @@ const BaseTable = forwardRef<BaseTableRef, BaseTableProps>((originalProps, ref) 
   // used for top margin
   const getTFootHeight = () => {
     requestAnimationFrame(() => {
-      if (!tableElmRef.current) return;
+      // 表格隐藏时读到的高度为 0，保留上一次的高度
+      if (!tableElmRef.current || !tableContentRef.current?.clientWidth) return;
       const height = tableElmRef.current.querySelector('tfoot')?.offsetHeight;
       setTableFootHeight(height || 0);
     });
   };
 
-  useEffect(getTFootHeight, [tableElmRef, props.footData, props.footerSummary]);
+  // tableWidth 在表格隐藏时为 0，重新显示后恢复，此时需要重新读取表尾高度
+  useEffect(getTFootHeight, [tableElmRef, tableContentRef, tableWidth, props.footData, props.footerSummary]);
 
   useEffect(() => {
     setTableContentRef(tableContentRef.current);
@@ -381,7 +392,7 @@ const BaseTable = forwardRef<BaseTableRef, BaseTableProps>((originalProps, ref) 
 
   // IE浏览器需要遮挡header吸顶滚动条，要减去getBoundingClientRect.height的滚动条高度4像素
   const IEHeaderWrap = getIEVersion() <= 11 ? 4 : 0;
-  const affixHeaderHeight = (affixHeaderRef.current?.getBoundingClientRect().height || 0) - IEHeaderWrap;
+  const affixHeaderHeight = affixHeaderElmHeight - IEHeaderWrap;
   /**
    * Affixed Header
    */

@@ -1551,6 +1551,81 @@ describe('Table', () => {
       });
     });
 
+    describe('footer height with virtual scroll', () => {
+      const DATA = Array.from({ length: 150 }, (_, id) => ({ id }));
+      const FOOT_DATA = [{ id: 'total' }];
+      let notifyResize: () => void;
+      let restoreResizeObserver: () => void;
+
+      const renderTable = (hidden: boolean, footData = FOOT_DATA) => (
+        <div hidden={hidden}>
+          <Table
+            rowKey="id"
+            columns={[{ colKey: 'id', title: 'ID' }]}
+            data={DATA}
+            footData={footData}
+            maxHeight={300}
+            scroll={{ type: 'virtual', rowHeight: 30, isFixedRowHeight: true }}
+          />
+        </div>
+      );
+
+      const resize = async () => {
+        act(() => notifyResize());
+        // the height is read in requestAnimationFrame after the resize is committed
+        await act(() => mockDelay(50));
+      };
+
+      const expectFootHeight = (container: HTMLElement, height: number) => {
+        expect(container.querySelector<HTMLElement>('.t-table__virtual-scroll-cursor').style.transform).toBe(
+          `translate(0, ${150 * 30 + height}px)`,
+        );
+      };
+
+      beforeEach(() => {
+        const callbacks = new Set<(entries: unknown[]) => void>();
+        restoreResizeObserver = mockResizeObserver(
+          {},
+          {
+            observe: (_element: HTMLElement, callback: (entries: unknown[]) => void) => callbacks.add(callback),
+          },
+        );
+        notifyResize = () => callbacks.forEach((callback) => callback([]));
+        vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+          return this.closest('[hidden]') ? 0 : 600;
+        });
+        vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+          return this.tagName === 'TFOOT' && !this.closest('[hidden]') ? 40 : 0;
+        });
+      });
+
+      afterEach(() => {
+        vi.restoreAllMocks();
+        restoreResizeObserver();
+      });
+
+      it('reads the footer height when an initially hidden table is shown', async () => {
+        const { container, rerender } = render(renderTable(true));
+        await resize();
+        expectFootHeight(container, 0);
+
+        rerender(renderTable(false));
+        await resize();
+        expectFootHeight(container, 40);
+        expect(container.querySelector('.t-table__affixed-footer-wrap')).toHaveStyle({ marginTop: '-40px' });
+      });
+
+      it('keeps the footer height when footData changes while the table is hidden', async () => {
+        const { container, rerender } = render(renderTable(false));
+        await resize();
+        expectFootHeight(container, 40);
+
+        rerender(renderTable(true, [...FOOT_DATA]));
+        await resize();
+        expectFootHeight(container, 40);
+      });
+    });
+
     describe('resizable', () => {
       let restoreSizes: () => void;
 
@@ -1749,6 +1824,58 @@ describe('Table', () => {
       });
     });
 
+    it('keeps the virtual header height after the table is hidden and shown again', async () => {
+      const onResize = new Set<(entries: unknown[]) => void>();
+      const restoreResizeObserver = mockResizeObserver(
+        {},
+        {
+          observe: (_element: HTMLElement, callback: (entries: unknown[]) => void) => onResize.add(callback),
+        },
+      );
+      const restoreSizes = mockElementSizes([
+        {
+          selector: '.t-table__content',
+          width: 600,
+          height: 300,
+          scrollHeight: 5000,
+        },
+        { selector: '.t-table__affixed-header-elm', width: 600, height: 40 },
+      ]);
+      const data = Array.from({ length: 150 }, (_, id) => ({ id }));
+      const { container } = render(
+        <Table
+          rowKey="id"
+          columns={[{ colKey: 'id', title: 'ID' }]}
+          data={data}
+          maxHeight={300}
+          scroll={{ type: 'virtual', rowHeight: 30, isFixedRowHeight: true }}
+        />,
+      );
+      const setHidden = (hidden: boolean) => {
+        container.hidden = hidden;
+        act(() => onResize.forEach((callback) => callback([])));
+      };
+      const expectHeaderHeight = () => {
+        // total height of rows + header height
+        expect(container.querySelector<HTMLElement>('.t-table__virtual-scroll-cursor').style.transform).toBe(
+          `translate(0, ${150 * 30 + 40}px)`,
+        );
+        expect(container.querySelector('.t-table__affixed-header-elm-wrap')).toHaveStyle({ height: '40px' });
+      };
+
+      try {
+        await waitFor(expectHeaderHeight);
+        setHidden(true);
+        expect(container.querySelector('.t-table__affixed-header-elm')).toBeNull();
+        setHidden(false);
+        expect(container.querySelector('.t-table__affixed-header-elm')).toBeTruthy();
+        expectHeaderHeight();
+      } finally {
+        restoreSizes();
+        restoreResizeObserver();
+      }
+    });
+
     describe('virtual header horizontal scrolling', () => {
       const DATA = Array.from({ length: 150 }, (_, id) => ({
         id,
@@ -1878,7 +2005,10 @@ describe('Table', () => {
         const table = (round: number) => (
           <Table
             rowKey="id"
-            data={Array.from({ length: 200 }, (_, id) => ({ id, name: `row ${id} @${round}` }))}
+            data={Array.from({ length: 200 }, (_, id) => ({
+              id,
+              name: `row ${id} @${round}`,
+            }))}
             columns={[{ colKey: 'name', title: 'Name' }]}
             scroll={{ type: 'virtual', rowHeight: 36, isFixedRowHeight: true }}
             maxHeight={300}
