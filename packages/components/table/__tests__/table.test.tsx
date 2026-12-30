@@ -290,6 +290,30 @@ describe('Table', () => {
       expect(nodeContainer.querySelector('.t-table__last-full-row')).toBeTruthy();
     });
 
+    it('rowspanAndColspan[function] without any merged cell', () => {
+      const getRows = (container: HTMLElement) =>
+        Array.from(container.querySelectorAll('tbody tr'), (row) => row.textContent);
+
+      [() => ({}), () => undefined].forEach((rowspanAndColspan) => {
+        const { container } = render(
+          <Table rowKey="index" data={data} columns={SIMPLE_COLUMNS} rowspanAndColspan={rowspanAndColspan}></Table>,
+        );
+        expect(getRows(container)).toEqual(data.map((row) => `${row.index}${row.instance}`));
+      });
+
+      const { container: emptyContainer } = render(
+        <Table
+          rowKey="index"
+          data={[]}
+          columns={SIMPLE_COLUMNS}
+          firstFullRow="First"
+          lastFullRow="Last"
+          rowspanAndColspan={() => ({ rowspan: 2 })}
+        ></Table>,
+      );
+      expect(getRows(emptyContainer)).toEqual(['First', 'Last']);
+    });
+
     it('loading[boolean/TNode]', () => {
       const { container: booleanContainer } = render(
         <Table rowKey="index" data={data} columns={SIMPLE_COLUMNS} loading={true}></Table>,
@@ -1372,6 +1396,44 @@ describe('Table', () => {
         fireEvent.click(icon);
       }
 
+      it('shows the filter result row when no data matches in a table with merged cells', () => {
+        function MergedFilterTable() {
+          const [filterValue, setFilterValue] = useState<PrimaryTableProps['filterValue']>({});
+          return (
+            <>
+              <button onClick={() => setFilterValue({ category: '其他' })}>filter</button>
+              <Table
+                rowKey="id"
+                data={rows.slice(0, 3).filter((row) => !filterValue.category || row.category === filterValue.category)}
+                columns={[
+                  { colKey: 'id', title: 'ID' },
+                  {
+                    colKey: 'category',
+                    title: 'Category',
+                    filter: { type: 'input' },
+                  },
+                ]}
+                filterValue={filterValue}
+                onFilterChange={setFilterValue}
+                rowspanAndColspan={({ rowIndex, colIndex }) => (rowIndex === 0 && colIndex === 1 ? { rowspan: 3 } : {})}
+              />
+            </>
+          );
+        }
+
+        const { container, getByText } = render(<MergedFilterTable />);
+        expect(container.querySelectorAll('tbody tr')).toHaveLength(3);
+        expect(container.querySelector('tbody td[rowspan="3"]')).toHaveTextContent('配件');
+
+        fireEvent.click(getByText('filter'));
+        expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
+        expect(container.querySelector('.t-table__filter-result')).toHaveTextContent('找到 0 条结果');
+
+        fireEvent.click(getByText('清空筛选'));
+        expect(container.querySelectorAll('tbody tr')).toHaveLength(3);
+        expect(container.querySelector('tbody td[rowspan="3"]')).toHaveTextContent('配件');
+      });
+
       describe('with virtual scroll', () => {
         beforeAll(() => {
           // jsdom 没有实际布局，虚拟表头需要非零宽度和纵向溢出
@@ -1878,7 +1940,10 @@ describe('Table', () => {
         const table = (round: number) => (
           <Table
             rowKey="id"
-            data={Array.from({ length: 200 }, (_, id) => ({ id, name: `row ${id} @${round}` }))}
+            data={Array.from({ length: 200 }, (_, id) => ({
+              id,
+              name: `row ${id} @${round}`,
+            }))}
             columns={[{ colKey: 'name', title: 'Name' }]}
             scroll={{ type: 'virtual', rowHeight: 36, isFixedRowHeight: true }}
             maxHeight={300}

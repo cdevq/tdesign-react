@@ -44,7 +44,7 @@ describe('useRowspanAndColspan', () => {
     const firstWindow = [{ __VIRTUAL_FAKE_DATA: 'FIRST_FULL_ROW' }, { id: 1 }];
     const nextWindow = [{ id: 30 }, { id: 31 }];
     const { result, rerender } = renderHook(
-      ({ data: windowData }) => useRowspanAndColspan(windowData, columns, 'id', callback, true),
+      ({ data: windowData }) => useRowspanAndColspan(windowData, columns, 'id', callback),
       { initialProps: { data: firstWindow } },
     );
 

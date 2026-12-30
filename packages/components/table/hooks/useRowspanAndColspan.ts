@@ -26,7 +26,6 @@ export default function useRowspanAndColspan(
   columns: BaseTableCol<TableRowData>[],
   rowKey: string,
   rowspanAndColspan: TableRowspanAndColspanFunc<TableRowData>,
-  allowEmptySpansMap = false,
 ) {
   const [{ skipSpansMap, spansResolved }, setSpans] = useState(() => ({
     skipSpansMap: new Map<string, SkipSpansValue>(),
@@ -94,13 +93,10 @@ export default function useRowspanAndColspan(
     if (!rowspanAndColspan) return;
     skipSpansMap.clear();
     const result = getSkipSpansMap(data, columns, rowspanAndColspan);
-    // A configured virtual full row may be outside the current window, so its empty map remains a valid result.
-    setSpans({
-      skipSpansMap: result,
-      spansResolved: Boolean(result?.size || allowEmptySpansMap),
-    });
+    // An empty map is also a valid result, e.g. when there is no data or no cell needs to be merged.
+    setSpans({ skipSpansMap: result, spansResolved: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, columns, rowspanAndColspan, allowEmptySpansMap]);
+  }, [data, columns, rowspanAndColspan]);
 
   return { skipSpansMap, getSkipSpansMap, spansResolved };
 }

@@ -84,14 +84,7 @@ export default function TBody(props: TableBodyProps) {
 
   const [global, t] = useLocaleReceiver('table');
 
-  const hasVirtualFullRow = Boolean(isVirtualScroll && (firstFullRow || lastFullRow));
-  const { skipSpansMap, spansResolved } = useRowspanAndColspan(
-    renderData,
-    columns,
-    rowKey,
-    props.rowspanAndColspan,
-    hasVirtualFullRow,
-  );
+  const { skipSpansMap, spansResolved } = useRowspanAndColspan(renderData, columns, rowKey, props.rowspanAndColspan);
   const isSkipSnapsMapNotFinish = Boolean(props.rowspanAndColspan && !spansResolved);
 
   const { tableFullRowClasses, tableBaseClass } = useClassName();
